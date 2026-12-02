@@ -53,20 +53,19 @@ The supplied words dominate the specified domain: dimension 3; density at most 5
 
 ## How It Works
 
-The paper's prover builds a certificate iteratively by adding a word whenever an undominated point is found, without aiming to minimize the number of words. This repository searches for minimum-size covers in three stages and verifies the result separately:
+The paper's prover builds a certificate greedily: whenever Z3 finds an undominated point ("hole"), it appends one word covering that point without removing earlier words. This repository keeps the same intuitive hole-finding loop, but replaces "append one word" with **"re-solve for the minimum cover of all discovered holes so far"** (CEGAR / cutting-plane set cover), then verifies the result independently:
 
-1. **Candidate enumeration (`src/upper/enumerate.rs`, `src/model/word.rs`)**
+1. **Candidate enumeration & maximal box pool (`src/upper/enumerate.rs`, `src/upper/pool.rs`, `src/model/word.rs`)**
    - Computes each word's dominance box $B(w)$ in exact rational arithmetic (`<` vs `<=` preserved) from the validity condition (paper eq. (2)).
    - Exhaustive mode enumerates primitive necklaces (Lyndon words) in parallel via FKM and keeps one shortest canonical representative per distinct density-ordered box.
-   - Sum-pruned DFS (`--min-sum 19/20`) prunes prefixes whose upper bound on $u_1 + u_2 + u_3$ falls below $\sigma$. This is a heuristic; empirically, for all tested lengths up to 24 it yields the same inclusion-maximal boxes as exhaustive enumeration (233 maximal boxes in $\mathcal{D}_3$ at length 24).
-2. **Finite set-cover reduction on the top slice (`src/upper/cells.rs`)**
-   - Caps each box at $\mathcal{D}_3$'s coordinate suprema and keeps only inclusion-maximal boxes.
-   - Because dominance boxes are down-closed, dominating $\mathcal{D}_3$ is equivalent to dominating the 2D slice $\Delta = \mathcal{D}_3 \cap \{d_1 + d_2 + d_3 = 5/6\}$.
-   - Splits each axis into points and open intervals at all box thresholds and uses exact rational Fourier–Motzkin elimination (`Ratio<i128>`, overflow checks enabled in release builds) to extract feasible cells on $\Delta$ and reduce them to inclusion-minimal set-cover constraints.
-3. **Minimum cover via HiGHS (`src/upper/mincover.rs`)**
-   - Stage 1 minimizes the word count $k$ over the finite set-cover constraints using HiGHS (`good_lp`).
-   - Stage 2 minimizes total word length at cardinality $k$ **within the inclusion-maximal box pool** (not globally over all words: shorter non-maximal words such as `ABC` drop out of the pool once length-14 words enter, so `--max-len 23` returns 12 words of total length 120 including length-14 words, whereas `--max-len 12` returns 12 words of total length 114).
-4. **Independent full-domain verification (`src/upper/verify.rs`)**
+   - Sum-pruned DFS (`--min-sum 19/20`) prunes prefixes whose upper bound on $u_1 + u_2 + u_3$ falls below $\sigma$. Geometrically, on the 2D top slice $\Delta = \mathcal{D}_3 \cap \{d_1 + d_2 + d_3 = 5/6\}$, a box's tile size is proportional to $(u_1 + u_2 + u_3) - 5/6$, so this simply discards tiny tiles early. Empirically, for all tested lengths up to 24 it yields the exact same inclusion-maximal boxes as exhaustive enumeration (233 maximal boxes in $\mathcal{D}_3$ at length 24).
+   - Caps each box at $\mathcal{D}_3$'s coordinate suprema and drops any box strictly contained in another, leaving only inclusion-maximal boxes.
+2. **Minimum cover via CEGAR hole-filling (`src/upper/mincover.rs`)**
+   - Maintains a growing list of witness points ("holes") $P \subset \Delta$, initially empty.
+   - **Stage 1 (minimize word count $k$):** asks HiGHS (`good_lp`) for a minimum-size subset of the pool covering every point in $P$ (reusing the monotonic lower bound `lb` via a fast exact-count feasibility check before incrementing `lb`). Then checks whether the chosen boxes cover all of $\Delta$ via exact rational Fourier–Motzkin elimination (`Ratio<i128>`, overflow checks enabled in release builds) over only the currently chosen boxes.
+   - If any holes remain on $\Delta$, adds them to $P$ (`--hole-strategy batch` by default, or `hardest` / `first`; pass `--trace` to watch each step) and repeats. When zero holes remain, the current cover dominates all of $\mathcal{D}_3$ and has minimum cardinality $k$ over the pool (since every valid cover must also cover $P$).
+   - **Stage 2 (tie-break by total length):** fixes cardinality $k$, bounds total length below the Stage 1 cover's length, and repeats the hole-filling loop to minimize total word length **within the inclusion-maximal box pool** (not globally over all words: shorter non-maximal words such as `ABC` drop out of the pool once length-14 words enter, so `--max-len 23` returns 12 words of total length 120 including length-14 words, whereas `--max-len 12` returns 12 words of total length 114).
+3. **Independent full-domain verification (`src/upper/verify.rs`)**
    - `upper solve` and `upper verify` check the resulting certificate directly over the full 3D domain $\mathcal{D}_3$ (without assuming the slice reduction or calling HiGHS/Z3) using `Ratio<i128>` Fourier–Motzkin elimination (with `overflow-checks = true` in release builds), confirming 0 undominated points and producing an explicit rational counterexample for each leave-one-out removal.
 
 ## Quick Start
@@ -87,15 +86,15 @@ cargo run --release -- box AABACB
 cargo run --release -- upper verify proofs/D3_12words.txt
 cargo run --release -- upper verify proofs/D3_11words.txt
 
-# Find a minimum 12-word cover among words of length <= 12 (~0.1 s)
-cargo run --release -- upper solve --max-len 12
+# Find a minimum 12-word cover among words of length <= 12 (~0.6 s; add --trace to watch holes)
+cargo run --release -- upper solve --max-len 12 --trace
 
-# Find an 11-word cover among length <= 24 via sum-pruned DFS (~10-20 s on 10 cores)
-cargo run --release -- upper solve --max-len 24 --min-sum 19/20
+# Find an 11-word cover among length <= 24 via sum-pruned DFS (~1 min on 10 cores)
+cargo run --release -- upper solve --max-len 24 --min-sum 19/20 --trace
 
 # Exhaustive enumeration without sum-pruning (reproduces minimum word counts for <= 23 and <= 24)
-cargo run --release -- upper solve --max-len 23   # ~5 min on 10 cores -> 12 words
-cargo run --release -- upper solve --max-len 24   # ~15 min on 10 cores -> 11 words
+cargo run --release -- upper solve --max-len 23   # ~5 min enum + ~1 min solve on 10 cores -> 12 words
+cargo run --release -- upper solve --max-len 24   # ~15 min enum + ~1 min solve on 10 cores -> 11 words
 ```
 
 Minimum covers are not unique, so `upper solve` may return a different valid cover with the same word count (for example, another 11-word cover at length $\le 24$).
@@ -114,8 +113,8 @@ src/
     fm.rs                Exact rational Fourier–Motzkin elimination + witness extraction
   upper/
     enumerate.rs         Parallel FKM Lyndon-word enumeration & sum-pruned DFS
-    cells.rs             Maximal-box filtering & top-slice Delta cell arrangement
-    mincover.rs          Two-stage minimum set cover via HiGHS (good_lp)
+    pool.rs              Domain capping & inclusion-maximal box pool
+    mincover.rs          Two-stage CEGAR (hole-filling) minimum set cover via HiGHS + exact FM
     verify.rs            Solver-free full-domain domination check + leave-one-out
 tests/
   upper_certificates.rs  Verification of proofs/D3_12words.txt, D3_11words.txt, and ignored L<=24 test

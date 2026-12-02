@@ -7,7 +7,7 @@ use crate::model::fm::{LinearConstraint, fm_feasible, fm_witness};
 use crate::model::word::{
     DominanceBox, PeriodicSchedule, box_dominates, dominance_box, is_density_ordered,
 };
-use crate::upper::cells::density_bound;
+use crate::upper::pool::density_bound;
 
 /// Returns true iff `d` belongs to `D_3 = { d_1 >= d_2 >= d_3 > 0, d_1 + d_2 + d_3 <= 5/6 }`.
 pub fn in_domain(d: &DensityVector) -> bool {

@@ -446,7 +446,7 @@ pub fn enumerate_boxes_pruned(max_len: usize, sigma_num: i128, sigma_den: i128) 
 mod tests {
     use super::*;
     use crate::model::word::dominance_box;
-    use crate::upper::cells::build_pool;
+    use crate::upper::pool::build_pool;
 
     #[test]
     fn enumerate_len_12_matches_reference_count() {

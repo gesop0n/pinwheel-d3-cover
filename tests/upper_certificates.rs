@@ -31,10 +31,10 @@ fn verify_11word_certificate() {
     check_certificate("proofs/D3_11words.txt", 11);
 }
 
-/// Sum-pruned search over lengths <= 24 (~10-20 s in release mode on 10 cores).
+/// Sum-pruned CEGAR search over lengths <= 24 (~1 min in release mode on 10 cores).
 /// Run with `cargo test --release -- --ignored`.
 #[test]
-#[ignore = "takes ~10-20 s in release mode"]
+#[ignore = "takes ~1 min in release mode"]
 fn rediscover_11_words_from_pruned_len_24() {
     let words = enumerate_boxes_pruned(24, 19, 20);
     let res = find_min_cover(&words).expect("min cover search failed");

@@ -1,12 +1,35 @@
 use std::fs;
 use std::path::PathBuf;
+use std::time::Instant;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use pinwheel_d3_cover::model::bound::parse_fraction;
 use pinwheel_d3_cover::model::word::{PeriodicSchedule, parse_certificate};
 use pinwheel_d3_cover::upper::enumerate::{enumerate_boxes, enumerate_boxes_pruned};
-use pinwheel_d3_cover::upper::mincover::{find_min_cover, format_certificate};
+use pinwheel_d3_cover::upper::mincover::{
+    CegarPhase, HoleStrategy, find_min_cover_with_strategy, format_certificate,
+};
 use pinwheel_d3_cover::upper::verify::verify_certificate;
+
+#[derive(Clone, Copy, ValueEnum)]
+enum HoleStrategyArg {
+    /// Add all inclusion-minimal uncovered holes found in each sweep (fastest)
+    Batch,
+    /// Add the single hardest uncovered hole (fewest covering candidates) per iteration
+    Hardest,
+    /// Add the first uncovered hole found per iteration
+    First,
+}
+
+impl From<HoleStrategyArg> for HoleStrategy {
+    fn from(arg: HoleStrategyArg) -> Self {
+        match arg {
+            HoleStrategyArg::Batch => HoleStrategy::Batch,
+            HoleStrategyArg::Hardest => HoleStrategy::Hardest,
+            HoleStrategyArg::First => HoleStrategy::First,
+        }
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -46,7 +69,7 @@ enum UpperCommand {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
-    /// Find a minimum dominating family of words over D_3 using slice cells and HiGHS
+    /// Find a minimum dominating family of words over D_3 via CEGAR hole-filling and HiGHS
     Solve {
         /// Candidate word pool file (one word per line or WORD,b1,b2,b3). If omitted, enumerates up to --max-len
         pool: Option<PathBuf>,
@@ -56,6 +79,12 @@ enum UpperCommand {
         /// Optional lower bound on u_1 + u_2 + u_3 for pruned DFS when pool is omitted (e.g. 19/20)
         #[arg(long)]
         min_sum: Option<String>,
+        /// Hole selection strategy for CEGAR iterations (batch, hardest, first)
+        #[arg(long, value_enum, default_value_t = HoleStrategyArg::Batch)]
+        hole_strategy: HoleStrategyArg,
+        /// Print each CEGAR hole-filling iteration to stderr
+        #[arg(long)]
+        trace: bool,
         /// Write certificate to a file instead of stdout
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -126,26 +155,73 @@ fn main() -> Result<(), String> {
                 pool,
                 max_len,
                 min_sum,
+                hole_strategy,
+                trace,
                 output,
             } => {
+                let t_enum = Instant::now();
                 let (words, source_desc) = match pool {
                     Some(path) => (read_word_pool(&path)?, path.display().to_string()),
                     None => run_enum(max_len, min_sum.as_deref())?,
                 };
-                let res = find_min_cover(&words)?;
+                let enum_elapsed = t_enum.elapsed();
+
+                let t_solve = Instant::now();
+                let res = find_min_cover_with_strategy(&words, hole_strategy.into())?;
                 eprintln!(
-                    "pool: {} words -> {} distinct in D_3 -> {} maximal boxes",
+                    "pool: {} words -> {} distinct in D_3 -> {} maximal boxes (enum {:.2?})",
                     res.pool_total_words,
                     res.pool.distinct_in_domain,
-                    res.pool.items.len()
+                    res.pool.items.len(),
+                    enum_elapsed
                 );
+                if trace {
+                    for step in &res.steps {
+                        let phase = match step.phase {
+                            CegarPhase::MinCount => "stage1",
+                            CegarPhase::MinLength => "stage2",
+                        };
+                        if step.added_holes.is_empty() {
+                            eprintln!(
+                                "  [{phase} iter {:3}] points={:3} chosen={:2} -> COVERED",
+                                step.iteration,
+                                step.num_points,
+                                step.chosen_words.len()
+                            );
+                        } else if step.added_holes.len() == 1 {
+                            let h = step.added_holes[0];
+                            eprintln!(
+                                "  [{phase} iter {:3}] points={:3} chosen={:2} -> +1 hole ({}, {}, {})",
+                                step.iteration,
+                                step.num_points,
+                                step.chosen_words.len(),
+                                h[0],
+                                h[1],
+                                h[2]
+                            );
+                        } else {
+                            let h = step.added_holes[0];
+                            eprintln!(
+                                "  [{phase} iter {:3}] points={:3} chosen={:2} -> +{} holes (hardest: {}, {}, {})",
+                                step.iteration,
+                                step.num_points,
+                                step.chosen_words.len(),
+                                step.added_holes.len(),
+                                h[0],
+                                h[1],
+                                h[2]
+                            );
+                        }
+                    }
+                }
                 eprintln!(
-                    "slice cells: {:?} elems/axis, {} tested, {} feasible, {} cover-sets -> {} minimal rows",
-                    res.cells.axis_sizes,
-                    res.cells.tested_cells,
-                    res.cells.feasible_cells,
-                    res.cells.distinct_cover_sets,
-                    res.cells.minimal_rows.len()
+                    "cegar: {} witness points ({} stage1 {:.2?} + {} stage2 {:.2?}, total solve {:.2?})",
+                    res.points.len(),
+                    res.stage1_iters,
+                    res.stage1_elapsed,
+                    res.stage2_iters,
+                    res.stage2_elapsed,
+                    t_solve.elapsed()
                 );
                 eprintln!("MINIMUM: {} words", res.chosen.len());
 
