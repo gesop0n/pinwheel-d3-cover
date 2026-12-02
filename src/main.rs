@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -7,7 +8,7 @@ use pinwheel_d3_cover::model::bound::parse_fraction;
 use pinwheel_d3_cover::model::word::{PeriodicSchedule, parse_certificate};
 use pinwheel_d3_cover::upper::enumerate::{enumerate_boxes, enumerate_boxes_pruned};
 use pinwheel_d3_cover::upper::mincover::{
-    CegarPhase, HoleStrategy, find_min_cover_with_strategy, format_certificate,
+    CegarPhase, HoleStrategy, MinCoverResult, find_min_cover_with_strategy, format_certificate,
 };
 use pinwheel_d3_cover::upper::verify::verify_certificate;
 
@@ -85,6 +86,9 @@ enum UpperCommand {
         /// Print each CEGAR hole-filling iteration to stderr
         #[arg(long)]
         trace: bool,
+        /// Write the full CEGAR iteration trace as JSON (for figure / animation rendering)
+        #[arg(long)]
+        trace_json: Option<PathBuf>,
         /// Write certificate to a file instead of stdout
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -127,6 +131,69 @@ fn run_enum(max_len: usize, min_sum: Option<&str>) -> Result<(Vec<String>, Strin
     }
 }
 
+fn format_schedule_json(s: &PeriodicSchedule) -> String {
+    let b = &s.density_bounds;
+    format!(
+        "{{\"word\":\"{}\",\"bounds\":[[{},{},{}],[{},{},{}],[{},{},{}]]}}",
+        s.word,
+        b[0].value.numer(),
+        b[0].value.denom(),
+        b[0].strict,
+        b[1].value.numer(),
+        b[1].value.denom(),
+        b[1].strict,
+        b[2].value.numer(),
+        b[2].value.denom(),
+        b[2].strict,
+    )
+}
+
+fn format_trace_json(res: &MinCoverResult) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{{");
+    let _ = writeln!(out, "  \"pool_maximal_boxes\": {},", res.pool.items.len());
+    let _ = writeln!(out, "  \"chosen\": [");
+    for (i, s) in res.chosen.iter().enumerate() {
+        let comma = if i + 1 < res.chosen.len() { "," } else { "" };
+        let _ = writeln!(out, "    {}{comma}", format_schedule_json(s));
+    }
+    let _ = writeln!(out, "  ],");
+    let _ = writeln!(out, "  \"steps\": [");
+    for (si, step) in res.steps.iter().enumerate() {
+        let phase = match step.phase {
+            CegarPhase::MinCount => "stage1",
+            CegarPhase::MinLength => "stage2",
+        };
+        let s_comma = if si + 1 < res.steps.len() { "," } else { "" };
+        let _ = writeln!(out, "    {{");
+        let _ = writeln!(out, "      \"iteration\": {},", step.iteration);
+        let _ = writeln!(out, "      \"phase\": \"{phase}\",");
+        let _ = writeln!(out, "      \"num_points\": {},", step.num_points);
+        let chosen_json: Vec<String> = step.chosen.iter().map(format_schedule_json).collect();
+        let _ = writeln!(out, "      \"chosen\": [{}],", chosen_json.join(","));
+        let holes_json: Vec<String> = step
+            .added_holes
+            .iter()
+            .map(|h| {
+                format!(
+                    "[[{},{}],[{},{}],[{},{}]]",
+                    h[0].numer(),
+                    h[0].denom(),
+                    h[1].numer(),
+                    h[1].denom(),
+                    h[2].numer(),
+                    h[2].denom()
+                )
+            })
+            .collect();
+        let _ = writeln!(out, "      \"added_holes\": [{}]", holes_json.join(","));
+        let _ = writeln!(out, "    }}{s_comma}");
+    }
+    let _ = writeln!(out, "  ]");
+    let _ = writeln!(out, "}}");
+    out
+}
+
 fn main() -> Result<(), String> {
     let cli = Cli::parse();
     match cli.command {
@@ -157,6 +224,7 @@ fn main() -> Result<(), String> {
                 min_sum,
                 hole_strategy,
                 trace,
+                trace_json,
                 output,
             } => {
                 let t_enum = Instant::now();
@@ -186,7 +254,7 @@ fn main() -> Result<(), String> {
                                 "  [{phase} iter {:3}] points={:3} chosen={:2} -> COVERED",
                                 step.iteration,
                                 step.num_points,
-                                step.chosen_words.len()
+                                step.chosen.len()
                             );
                         } else if step.added_holes.len() == 1 {
                             let h = step.added_holes[0];
@@ -194,7 +262,7 @@ fn main() -> Result<(), String> {
                                 "  [{phase} iter {:3}] points={:3} chosen={:2} -> +1 hole ({}, {}, {})",
                                 step.iteration,
                                 step.num_points,
-                                step.chosen_words.len(),
+                                step.chosen.len(),
                                 h[0],
                                 h[1],
                                 h[2]
@@ -205,7 +273,7 @@ fn main() -> Result<(), String> {
                                 "  [{phase} iter {:3}] points={:3} chosen={:2} -> +{} holes (hardest: {}, {}, {})",
                                 step.iteration,
                                 step.num_points,
-                                step.chosen_words.len(),
+                                step.chosen.len(),
                                 step.added_holes.len(),
                                 h[0],
                                 h[1],
@@ -213,6 +281,11 @@ fn main() -> Result<(), String> {
                             );
                         }
                     }
+                }
+                if let Some(path) = trace_json {
+                    let body = format_trace_json(&res);
+                    fs::write(&path, body)
+                        .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
                 }
                 eprintln!(
                     "cegar: {} witness points ({} stage1 {:.2?} + {} stage2 {:.2?}, total solve {:.2?})",

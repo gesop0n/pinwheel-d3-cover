@@ -40,7 +40,7 @@ pub struct CegarStep {
     pub iteration: usize,
     pub phase: CegarPhase,
     pub num_points: usize,
-    pub chosen_words: Vec<String>,
+    pub chosen: Vec<PeriodicSchedule>,
     /// Newly added uncovered rational points on `Delta` (empty once covered).
     pub added_holes: Vec<DensityVector>,
 }
@@ -407,9 +407,9 @@ pub fn find_min_cover_with_strategy(
         stage1_iters += 1;
         let chosen = solve_master_count(m, &rows, lb)?;
         lb = chosen.len();
-        let chosen_words: Vec<String> = chosen
+        let chosen_scheds: Vec<PeriodicSchedule> = chosen
             .iter()
-            .map(|&i| pool.items[i].schedule.word.clone())
+            .map(|&i| pool.items[i].schedule.clone())
             .collect();
 
         let raw_holes = find_undominated_on_slice(&boxes, &chosen, stop_after_first);
@@ -419,7 +419,7 @@ pub fn find_min_cover_with_strategy(
                 iteration,
                 phase: CegarPhase::MinCount,
                 num_points: points.len(),
-                chosen_words,
+                chosen: chosen_scheds,
                 added_holes: Vec::new(),
             });
             break chosen;
@@ -435,7 +435,7 @@ pub fn find_min_cover_with_strategy(
             iteration,
             phase: CegarPhase::MinCount,
             num_points: points.len(),
-            chosen_words,
+            chosen: chosen_scheds,
             added_holes: added_holes.clone(),
         });
         points.extend(added_holes);
@@ -459,23 +459,23 @@ pub fn find_min_cover_with_strategy(
         iteration += 1;
         stage2_iters += 1;
         let Some(chosen) = solve_master_length(&pool.items, &rows, k, lb_len, ub_len)? else {
-            let chosen_words: Vec<String> = stage1_cover
+            let chosen_scheds: Vec<PeriodicSchedule> = stage1_cover
                 .iter()
-                .map(|&i| pool.items[i].schedule.word.clone())
+                .map(|&i| pool.items[i].schedule.clone())
                 .collect();
             steps.push(CegarStep {
                 iteration,
                 phase: CegarPhase::MinLength,
                 num_points: points.len(),
-                chosen_words,
+                chosen: chosen_scheds,
                 added_holes: Vec::new(),
             });
             break stage1_cover;
         };
         lb_len = chosen.iter().map(|&i| pool.items[i].schedule.word.len()).sum();
-        let chosen_words: Vec<String> = chosen
+        let chosen_scheds: Vec<PeriodicSchedule> = chosen
             .iter()
-            .map(|&i| pool.items[i].schedule.word.clone())
+            .map(|&i| pool.items[i].schedule.clone())
             .collect();
 
         let raw_holes = find_undominated_on_slice(&boxes, &chosen, stop_after_first);
@@ -485,7 +485,7 @@ pub fn find_min_cover_with_strategy(
                 iteration,
                 phase: CegarPhase::MinLength,
                 num_points: points.len(),
-                chosen_words,
+                chosen: chosen_scheds,
                 added_holes: Vec::new(),
             });
             break chosen;
@@ -501,7 +501,7 @@ pub fn find_min_cover_with_strategy(
             iteration,
             phase: CegarPhase::MinLength,
             num_points: points.len(),
-            chosen_words,
+            chosen: chosen_scheds,
             added_holes: added_holes.clone(),
         });
         points.extend(added_holes);

@@ -24,6 +24,16 @@ Scope of guarantees:
 - **Strictly verified (domination and leave-one-out necessity):** Both certificates in `proofs/` dominate all of $\mathcal{D}_3$, and removing any single word leaves an undominated point. This is checked both by the paper's Z3 prover and by this repository's solver-free exact rational Fourier–Motzkin checker.
 - **Solver-computed (minimum word count):** The claims that no smaller cover exists for lengths $\le 23$ (12 words) and $\le 24$ (11 words) rely on exhaustive enumeration and HiGHS (floating-point MIP); optimality certificates are not exported. No claim is made here for word lengths $\ge 25$.
 
+### 11-Word Cover on $\Delta = \mathcal{D}_3 \cap \{d_1 + d_2 + d_3 = 5/6\}$
+
+![11-word cover of D_3 in paper Figure 2 style](docs/figures/D3_11words.png)
+
+### How the 11 Words Are Found (CEGAR Hole-Filling)
+
+![CEGAR hole-filling animation](docs/figures/D3_11words_steps.gif)
+
+Static 6-step overview: [`docs/figures/D3_11words_steps.png`](docs/figures/D3_11words_steps.png)
+
 ## Verifying with the Paper's Prover
 
 Both certificates use the same `WORD,b1,b2,b3` format as the paper's repository, so their domination of $\mathcal{D}_3$ can be checked independently of how they were found using the paper's Z3-based prover (`--recompute-boxes` ignores stored box annotations and recomputes every dominance box from the word):

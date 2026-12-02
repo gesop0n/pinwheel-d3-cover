@@ -59,6 +59,20 @@
               echo "paper-prover shell (arXiv:2611.10624): cmake $(cmake --version | head -1 | awk '{print $3}'), boost ${pkgs.boost.version}, $(python3 --version), uv $(uv --version | awk '{print $2}')"
             '';
           };
+
+          # ペーパースタイル図・CEGAR ステップ図 / GIF を生成するための環境
+          figures = pkgs.mkShell {
+            packages = [
+              (pkgs.python313.withPackages (ps: [
+                ps.matplotlib
+                ps.pillow
+              ]))
+            ];
+
+            shellHook = ''
+              echo "figures shell: $(python3 --version) (matplotlib + pillow)"
+            '';
+          };
         };
       }
     );
